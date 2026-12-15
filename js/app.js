@@ -98,6 +98,17 @@
     if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(function () { toast('Copied ' + what); }, fallback);
     else fallback();
   }
+  function ago(ms) {
+    var m = Math.round((Date.now() - ms) / 60000);
+    if (m < 2) return 'Just now';
+    if (m < 60) return m + ' min ago';
+    var h = Math.round(m / 60); if (h < 24) return h + ' hr ago';
+    var dd = Math.round(h / 24); if (dd < 14) return dd + (dd === 1 ? ' day ago' : ' days ago');
+    var dt = new Date(ms); return (dt.getMonth() + 1) + '/' + dt.getDate() + '/' + String(dt.getFullYear()).slice(2);
+  }
+  function fullStamp(ms) {
+    return new Date(ms).toLocaleString([], { month: 'numeric', day: 'numeric', year: '2-digit', hour: 'numeric', minute: '2-digit' });
+  }
   var adminListsCache = null;
   function adminLists() {
     if (adminListsCache) return Promise.resolve(adminListsCache);
@@ -1221,7 +1232,7 @@
 
   /* ============================== view: people ============================== */
 
-  var peopleFilter = { q: '', status: 'Active', title: '', role: '' };
+  var peopleFilter = { q: '', status: 'Active', title: '', role: '', sort: 'name' };
   function viewPeople() {
     return api('people').then(function (d) {
       var u = d.user, f = peopleFilter;
@@ -1239,6 +1250,10 @@
           if (f.role === 'editor' && !p.editor) return false;
           if (f.role === 'admin' && !p.admin) return false;
           return true;
+        }).sort(function (a, b) {
+          if (u.admin && f.sort === 'recent') return (b.lastSeen || 0) - (a.lastSeen || 0) || a.name.localeCompare(b.name);
+          if (u.admin && f.sort === 'oldest') return (a.lastSeen || 0) - (b.lastSeen || 0) || a.name.localeCompare(b.name);
+          return a.name.localeCompare(b.name);
         });
       }
       function draw() {
@@ -1246,7 +1261,7 @@
         var list = visible();
         countEl.textContent = list.length + ' of ' + d.people.length + ' people';
         list.forEach(function (p) {
-          var detail = el('tr', { class: 'person-detail', hidden: true }, el('td', { colspan: u.admin ? '7' : '6' },
+          var detail = el('tr', { class: 'person-detail', hidden: true }, el('td', { colspan: u.admin ? '8' : '6' },
             el('div', { class: 'grid2', style: 'grid-template-columns:1fr 1fr' },
               el('div', null, el('h3', { text: 'Times run' }), el('div', { class: 'kv small' }, Object.keys(p.runs).sort().map(function (k) {
                 return [el('span', { text: k }), el('span', { text: p.runs[k].done + ' done · ' + p.runs[k].sched + ' scheduled' })];
@@ -1254,12 +1269,16 @@
               el('div', null, el('h3', { text: 'Training' }), el('div', { class: 'kv small' }, d.trainKeys.filter(function (k) { return p.training[k]; }).map(function (k) {
                 return [el('span', { text: k }), chip(p.training[k], 'ok')];
               })), !Object.keys(p.training).length ? el('p', { class: 'muted small', text: 'No training recorded.' }) : null,
+                u.admin ? el('p', { class: 'small', text: 'Last active: ' + (p.lastSeen ? fullStamp(p.lastSeen) : 'never') +
+                  ' · Last signed in: ' + (p.lastLogin ? fullStamp(p.lastLogin) : 'never') }) : null,
                 p.notes ? el('p', { class: 'small', text: 'Notes: ' + p.notes }) : null))));
           add(tbody, [el('tr', { style: 'cursor:pointer', onclick: function () { detail.hidden = !detail.hidden; } },
             el('td', { text: p.name }), el('td', { class: 'small', text: p.email }), el('td', { text: p.title }),
             el('td', null, chip(p.status, p.status === 'Active' ? 'ok' : p.status === 'Pending' ? 'warn' : '')),
             el('td', { class: 'small', text: p.admin ? 'Admin' : p.editor ? 'Editor' : '' }),
             el('td', { text: p.done + ' done · ' + p.sched + ' sched.' }),
+            u.admin ? el('td', { class: 'small' + (p.lastSeen ? '' : ' muted'), text: p.lastSeen ? ago(p.lastSeen) : 'Never',
+              title: p.lastSeen ? 'Last active ' + fullStamp(p.lastSeen) + (p.lastLogin ? '\nLast signed in ' + fullStamp(p.lastLogin) : '') : 'No sign-in recorded' }) : null,
             u.admin ? el('td', null, el('button', { class: 'small-btn', text: 'Edit', onclick: function (e) { e.stopPropagation(); editPerson(p); } })) : null), detail]);
         });
       }
@@ -1289,12 +1308,13 @@
             sel([['Active', 'Active'], ['Pending', 'Pending'], ['Inactive', 'Inactive'], ['', 'All statuses']], 'status'),
             sel([['', 'All titles'], ['Student', 'Students'], ['Freelance', 'Freelance'], ['Staff', 'Staff']], 'title'),
             sel([['', 'Everyone'], ['editor', 'Editors'], ['admin', 'Admins']], 'role'),
+            u.admin ? sel([['name', 'Sort: name'], ['recent', 'Sort: recently active'], ['oldest', 'Sort: least active']], 'sort') : null,
             countEl, el('span', { class: 'spacer' }),
             el('button', { text: '✉ Copy emails', title: 'Copies the emails of everyone shown, ready to paste into To/BCC', onclick: copyEmails })),
           el('p', { class: 'small muted', text: u.admin ? 'Click a person to see run counts and training. Use Edit to change details, access, training or to remove them.'
             : 'Click a person to see their run counts and training.' }),
           el('div', { class: 'table-wrap' }, el('table', { class: 'list' },
-            el('thead', null, el('tr', null, ['Name', 'Email', 'Title', 'Status', 'Role', 'Runs'].concat(u.admin ? [''] : []).map(function (h) { return el('th', { text: h }); }))), tbody)))]);
+            el('thead', null, el('tr', null, ['Name', 'Email', 'Title', 'Status', 'Role', 'Runs'].concat(u.admin ? ['Last active', ''] : []).map(function (h) { return el('th', { text: h }); }))), tbody)))]);
     });
   }
 

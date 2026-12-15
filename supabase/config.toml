@@ -1,0 +1,4 @@
+# Used by the Supabase CLI (supabase functions deploy crew-api).
+# The site signs people in itself, so Supabase's own JWT check must be off for this function.
+[functions.crew-api]
+verify_jwt = false

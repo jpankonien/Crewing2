@@ -8,19 +8,19 @@ window.CREW_BRAND = {
   siteName: '',
 
   // Your logo: shown in the top bar and the top-left of every crew sheet. '' = none.
-  logo: '',                      // e.g. 'media/brand/logo.png'
+  logo: '/media/brand/bearhead.png',                      // e.g. 'media/brand/logo.png'
   // Optional second logo on the top-right of crew sheets (e.g. conference or school mark). '' = none.
   sheetLogoRight: '',            // e.g. 'media/brand/conference.png'
   // Optional browser-tab icon. '' = the default red dot.
-  favicon: '',                   // e.g. 'media/brand/favicon.png'
+  favicon: '/media/brand/baylorlogo.png',                   // e.g. 'media/brand/favicon.png'
 
   colors: {
-    header: '#0f1d33',           // top bar, crew headers in the editor
-    headerHover: '#1b2d4d',      // top-bar hover / active link
+    header: '#154734',           // top bar, crew headers in the editor
+    headerHover: '#FFB81C',      // top-bar hover / active link
     headerText: '#ffffff',
-    accent: '#1f6feb',           // buttons, links, "you" chips
-    accentText: '#ffffff',
-    background: '#f3f5f9',       // page background
+    accent: '#FFB81C',           // buttons, links, "you" chips
+    accentText: '#000000',
+    background: '#c8c9c7',       // page background
     liveDot: '#ff4d4d',          // the dot before the site name (hidden when a logo is set)
     sheetBar: '#000000',         // section bars on the crew sheet (screen and print)
     sheetBarText: '#ffffff',
@@ -36,7 +36,7 @@ window.CREW_BRAND = {
   // NETWORK column of the Master Schedule. If the file is missing, the network name shows as text.
   networkLogoHeight: 44,         // pixels on the crew sheet
   networkLogos: {
-    'ESPN+': 'media/networks/espn-plus.png',
+    'ESPN+': 'media/networks/espnplus.png',
     'ESPN': 'media/networks/espn.png',
     'ESPN2': 'media/networks/espn2.png',
     'ESPNU': 'media/networks/espnu.png',

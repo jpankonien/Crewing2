@@ -84,7 +84,17 @@ var ROUTES = {
   people: { level: 'editor', fn: apiPeople_ },
   // admins
   setLock: { level: 'admin', fn: apiSetLock_, write: true },
-  approve: { level: 'admin', fn: apiApprove_, write: true }
+  approve: { level: 'admin', fn: apiApprove_, write: true },
+  adminLists: { level: 'admin', fn: apiAdminLists_ },
+  adminSaveGame: { level: 'admin', fn: apiAdminSaveGame_, write: true },
+  adminDeleteGame: { level: 'admin', fn: apiAdminDeleteGame_, write: true },
+  adminSavePerson: { level: 'admin', fn: apiAdminSavePerson_, write: true },
+  adminDeletePerson: { level: 'admin', fn: apiAdminDeletePerson_, write: true },
+  adminTables: { level: 'admin', fn: apiAdminTables_ },
+  adminTable: { level: 'admin', fn: apiAdminTable_ },
+  adminSaveTable: { level: 'admin', fn: apiAdminSaveTable_, write: true },
+  adminSettings: { level: 'admin', fn: apiAdminSettings_ },
+  adminSaveSettings: { level: 'admin', fn: apiAdminSaveSettings_, write: true }
 };
 
 function handle_(req) {
@@ -380,7 +390,7 @@ function roster_() {
     });
     return { email: r.email.toLowerCase(), name: r.name, phone: r.phone, title: r.title, status: r.status || 'Active',
       editor: yes_(r.editor) || yes_(r.admin), admin: yes_(r.admin), hide: yes_(r.hide), joined: r.joined,
-      training: training, _row: r._row };
+      notes: r.notes, training: training, _row: r._row };
   });
   MEMO._roster = { list: list, trainKeys: trainCols.map(function (x) { return x.key; }), table: t };
   return MEMO._roster;
@@ -661,6 +671,7 @@ function apiGames_(req, user) {
       o.availability = av[g.code] || null;
       o.slots = slots[g.code] || 0;
       o.filled = filled[g.code] || 0;
+      if (user.admin) { o.notes = g.notes; o.rawTime = g.time; }
       return o;
     })
   };
@@ -880,9 +891,313 @@ function apiPeople_(req, user) {
       var r = runs[p.email] || {}, done = 0, sched = 0;
       Object.keys(r).forEach(function (k) { if (k.indexOf('Camera – ') === 0) return; done += r[k].done; sched += r[k].sched; });
       return { email: p.email, name: p.name, title: p.title, status: p.status, editor: p.editor, admin: p.admin,
-        phone: p.phone, joined: p.joined, training: p.training, runs: r, done: done, sched: sched };
+        phone: p.phone, joined: p.joined, hide: p.hide, notes: user.admin ? p.notes : '',
+        training: p.training, runs: r, done: done, sched: sched };
     }).sort(function (a, b) { return a.name.localeCompare(b.name); })
   };
+}
+
+/* ============================== ADMIN: EDIT GAMES & PEOPLE ============================== */
+
+var TITLES = ['Student', 'Freelance', 'Staff'];
+var PERSON_STATUSES = ['Active', 'Pending', 'Inactive'];
+var DOW_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+function uniq_(a) {
+  var seen = {}, out = [];
+  a.forEach(function (x) { x = str_(x); if (x && !seen[x.toLowerCase()]) { seen[x.toLowerCase()] = 1; out.push(x); } });
+  return out.sort(function (x, y) { return x.localeCompare(y); });
+}
+/** '2026-12-21' -> '12/21/26' (the format used on the Master Schedule) */
+function shortDate_(iso) { var p = iso.split('-'); return Number(p[1]) + '/' + Number(p[2]) + '/' + p[0].slice(2); }
+function dowOf_(iso) { var p = iso.split('-').map(Number); return DOW_NAMES[new Date(Date.UTC(p[0], p[1] - 1, p[2])).getUTCDay()]; }
+
+/** Writes one cell by exact header name (for columns outside the H maps, e.g. training or Day of the Week). */
+function setByHeader_(tab, rowNum, header, value) {
+  var sh = sheet_(tab), lastCol = Math.max(sh.getLastColumn(), 1);
+  var hn = sh.getRange(1, 1, 1, lastCol).getDisplayValues()[0].map(norm_);
+  var i = hn.indexOf(norm_(header));
+  if (i >= 0) sh.getRange(rowNum, i + 1).setValue(cell_(value));
+}
+
+/** Removes one data row from a tab (all columns), keeping every other row in order. */
+function deleteRow_(tab, rowNum) {
+  var sh = sheet_(tab), lastRow = sh.getLastRow(), lastCol = Math.max(sh.getLastColumn(), 1);
+  if (rowNum < 2 || rowNum > lastRow) return;
+  var vals = sh.getRange(2, 1, lastRow - 1, lastCol).getValues();
+  vals.splice(rowNum - 2, 1);
+  sh.getRange(2, 1, lastRow - 1, lastCol).clearContent();
+  if (vals.length) sh.getRange(2, 1, vals.length, lastCol).setValues(vals.map(function (r) {
+    return r.map(function (v) { return v === '' || v === null ? '' : cell_(v); });
+  }));
+  delete MEMO[tab]; delete MEMO[tab + ':all'];
+}
+
+/** Appends a row built from { mapKey: value } plus { 'Exact Header': value } extras. */
+function appendByMap_(tab, map, vals, extras) {
+  var t = readTable_(tab, map, { allCols: true });
+  var hn = t.headers.map(norm_), row = [];
+  for (var i = 0; i < t.headers.length; i++) row.push('');
+  Object.keys(vals).forEach(function (k) { if (t.idx[k] !== undefined) row[t.idx[k]] = cell_(vals[k]); });
+  Object.keys(extras || {}).forEach(function (h) { var j = hn.indexOf(norm_(h)); if (j >= 0) row[j] = cell_(extras[h]); });
+  t.sh.appendRow(row);
+  delete MEMO[tab]; delete MEMO[tab + ':all'];
+}
+
+function apiAdminLists_(req, user) {
+  var locs = locations_();
+  return {
+    today: today_(), sports: sports_(), titles: TITLES, statuses: PERSON_STATUSES, trainKeys: roster_().trainKeys,
+    venues: uniq_(locs.filter(function (l) { return !/control/i.test(l.type); }).map(function (l) { return l.name; })
+      .concat(games_().map(function (g) { return g.venue; }))),
+    controlRooms: uniq_(locs.filter(function (l) { return /control/i.test(l.type); }).map(function (l) { return l.name; })),
+    networks: uniq_(games_().map(function (g) { return g.network; }))
+  };
+}
+
+function apiAdminSaveGame_(req, user) {
+  var g = req.game || {};
+  var isNew = !str_(req.originalCode);
+  var code = str_(isNew ? g.code : req.originalCode);
+  if (!/^[A-Za-z0-9_&\-]{2,40}$/.test(code)) throw err_('BAD', 'Game code: 2–40 characters – letters, numbers, _ & or - (no spaces).');
+  var date = isoDate_(g.date);
+  if (!date) throw err_('BAD', 'Enter a valid date.');
+  var time = str_(g.time), onAir = str_(g.onAir);
+  if (time && parseTime_(time) === null) throw err_('BAD', 'Game time should look like 7:00 PM.');
+  if (onAir && parseTime_(onAir) === null) throw err_('BAD', 'On-air time should look like 6:30 PM.');
+  var sport = str_(g.sport).slice(0, 60);
+  if (!sport) throw err_('BAD', 'Enter the sport (or Event).');
+  var existing = games_().filter(function (x) { return x.code.toLowerCase() === code.toLowerCase(); })[0];
+  if (isNew && existing) throw err_('BAD', 'Game code "' + code + '" is already used.');
+  if (!isNew && !existing) throw err_('NOTFOUND', 'Game "' + code + '" is not on the Master Schedule.');
+  var vals = {
+    date: shortDate_(date), time: time, onAir: onAir, sport: sport, opp: str_(g.opp).slice(0, 100),
+    venue: str_(g.venue).slice(0, 100), network: str_(g.network).slice(0, 40), specials: str_(g.specials).slice(0, 100),
+    bc: g.bc ? 'Y' : 'N', os: g.os ? 'Y' : 'N', vb: g.vb ? 'Y' : 'N',
+    bcr: str_(g.bcr).slice(0, 60), vcr: str_(g.vcr).slice(0, 60), notes: str_(g.notes).slice(0, 500)
+  };
+  var summary = sport + (vals.opp ? ' vs ' + vals.opp : '') + ' · ' + vals.date + (time ? ' ' + time : '');
+  if (isNew) {
+    vals.code = code; vals.locked = 'N';
+    appendByMap_(TABS.MASTER, H.MASTER, vals, { 'Day of the Week': dowOf_(date) });
+    log_(user, 'Add game', code, TABS.MASTER, code, '', summary);
+  } else {
+    var before = existing.sport + (existing.opp ? ' vs ' + existing.opp : '') + ' · ' + existing.dateText + (existing.time ? ' ' + existing.time : '');
+    setCells_(TABS.MASTER, H.MASTER, existing._row, vals);
+    setByHeader_(TABS.MASTER, existing._row, 'Day of the Week', dowOf_(date));
+    log_(user, 'Edit game details', code, TABS.MASTER, code, before, summary);
+  }
+  MEMO = {};
+  return { code: code };
+}
+
+function apiAdminDeleteGame_(req, user) {
+  var g = game_(req.code);
+  var removed = 0;
+  [[TABS.GPOS, H.GPOS], [TABS.GPOV, H.GPOV], [TABS.GSCHED, H.GSCHED], [TABS.GSTRIKE, H.GSTRIKE], [TABS.AVAIL, H.AVAIL]]
+    .forEach(function (x) {
+      var n = readTable_(x[0], x[1]).rows.filter(function (r) { return r.game === g.code; }).length;
+      if (n) { removed += n; rewriteBlock_(x[0], x[1], function (r) { return r.game !== g.code; }, []); }
+    });
+  deleteRow_(TABS.MASTER, game_(g.code)._row);
+  log_(user, 'Delete game', g.code, TABS.MASTER, g.code, g.sport + ' vs ' + g.opp + ' · ' + g.dateText, '(deleted with ' + removed + ' related rows)');
+  MEMO = {};
+  return { code: g.code, removedRows: removed };
+}
+
+function apiAdminSavePerson_(req, user) {
+  var p = req.person || {};
+  var orig = str_(req.originalEmail).toLowerCase();
+  var email = str_(p.email).toLowerCase();
+  var name = str_(p.name).slice(0, 80);
+  if (!name) throw err_('BAD', 'Enter a name.');
+  if (!validEmail_(email)) throw err_('BAD', 'Enter a valid email address.');
+  if (TITLES.indexOf(p.title) < 0) throw err_('BAD', 'Choose Student, Freelance or Staff.');
+  if (PERSON_STATUSES.indexOf(p.status) < 0) throw err_('BAD', 'Choose a status.');
+  var existing = orig ? person_(orig) : null;
+  if (orig && !existing) throw err_('NOTFOUND', 'That person is no longer on the roster.');
+  var clash = person_(email);
+  if (clash && (!existing || clash.email !== existing.email)) throw err_('BAD', email + ' is already on the roster.');
+  if (existing && existing.email === user.email && (p.status !== 'Active' || !p.admin || email !== user.email))
+    throw err_('BAD', 'You can’t deactivate yourself, remove your own admin access or change your own email. Ask another admin.');
+  var vals = {
+    name: name, email: email, phone: str_(p.phone).slice(0, 30), title: p.title, status: p.status,
+    editor: p.editor || p.admin ? 'Y' : 'N', admin: p.admin ? 'Y' : 'N', hide: p.hide ? 'Y' : 'N',
+    notes: str_(p.notes).slice(0, 300)
+  };
+  var keys = roster_().trainKeys, training = {};
+  keys.forEach(function (k) { if (p.training && Object.prototype.hasOwnProperty.call(p.training, k)) training[k] = str_(p.training[k]).slice(0, 20); });
+  if (existing) {
+    setCells_(TABS.ROSTER, H.ROSTER, existing._row, vals);
+    Object.keys(training).forEach(function (k) {
+      if (training[k] !== (existing.training[k] || '')) setByHeader_(TABS.ROSTER, existing._row, k, training[k]);
+    });
+    log_(user, 'Edit person', '', TABS.ROSTER, email, existing.email !== email ? existing.email : existing.status + ' ' + existing.title, vals.status + ' ' + vals.title);
+  } else {
+    vals.joined = shortDate_(today_());
+    appendByMap_(TABS.ROSTER, H.ROSTER, vals, training);
+    log_(user, 'Add person', '', TABS.ROSTER, email, '', name + ' · ' + vals.title + ' · ' + vals.status);
+  }
+  MEMO = {};
+  return { email: email };
+}
+
+function apiAdminDeletePerson_(req, user) {
+  var p = person_(req.email);
+  if (!p) throw err_('NOTFOUND', 'Not on the roster.');
+  if (p.email === user.email) throw err_('BAD', 'You can’t delete yourself.');
+  var today = today_(), upcoming = 0, dates = {};
+  games_().forEach(function (g) { dates[g.code] = g.date; });
+  readTable_(TABS.GPOS, H.GPOS).rows.forEach(function (r) {
+    if (r.email.toLowerCase() === p.email && (dates[r.game] || '') >= today) upcoming++;
+  });
+  deleteRow_(TABS.ROSTER, p._row);
+  log_(user, 'Delete person', '', TABS.ROSTER, p.email, p.name + ' · ' + p.status, '(deleted)');
+  MEMO = {};
+  return { email: p.email, upcomingAssignments: upcoming };
+}
+
+/* ============================== ADMIN: SETTINGS & DATA TABLES ============================== */
+
+/**
+ * Tables an admin can edit as a grid on the Settings page. key = the column every row needs;
+ * unique = that column can't repeat. Per-game tables (crew sheets, timelines, strike, availability)
+ * are edited on the crew editor instead; the change log is read-only.
+ */
+var EDIT_TABS = [
+  { tab: 'Positions', key: 'Position', unique: true, help: 'Position list. Crew = which crew block. Counts As = run/training credit (Camera positions count as Camera Operator). Trainable = Y adds a training column for new positions. Active = N retires a position.' },
+  { tab: 'Camera Positions', key: 'Camera Position ID', unique: true, help: 'Every camera spot per venue: Type (Hard / Handheld / PTZ / Static / FEED) and its usual pathway.' },
+  { tab: 'Equipment', key: '', help: 'Values for the Model and Lens dropdowns in the crew editor. One value per cell; blanks are ignored.' },
+  { tab: 'Sports', key: 'Sport Code', unique: true, help: 'Sport codes and names. Default Venue fills in when adding a game.' },
+  { tab: 'Default Schedule', key: 'Sport Code', help: 'Game-day timeline per sport. Anchor = Tip/Game Time or On-Air; Offset like -1:30.' },
+  { tab: 'Locations', key: 'Location', unique: true, help: 'Venues and control rooms (Type = Venue or Control Room).' },
+  { tab: 'Master Key Columns', key: 'Column Header', help: 'Key-crew columns shown on the master schedule export.' },
+  { tab: 'Master Schedule', key: 'Game Code', unique: true, help: 'Every game. Prefer Games → Add game / Edit details; use this grid for bulk fixes. A game with a crew sheet can only be removed with Delete game.' },
+  { tab: 'Roster', key: 'Email', unique: true, help: 'Every person with all columns, including training dates (one column per trainable position). People → Edit is easier for one person.' },
+  { tab: 'Change Log', key: '', readOnly: true, help: 'Every change made on the site (newest first, last 1,000).' }
+];
+function editTab_(tab) {
+  var t = EDIT_TABS.filter(function (x) { return x.tab === tab; })[0];
+  if (!t) throw err_('BAD', 'That table can’t be edited here.');
+  return t;
+}
+function rawTab_(tab) {
+  var sh = sheet_(tab), lc = Math.max(sh.getLastColumn(), 1), lr = sh.getLastRow();
+  var headers = sh.getRange(1, 1, 1, lc).getDisplayValues()[0].map(str_);
+  var rows = lr > 1 ? sh.getRange(2, 1, lr - 1, lc).getDisplayValues() : [];
+  rows = rows.map(function (r) { return r.map(str_); }).filter(function (r) { return r.some(function (v) { return v !== ''; }); });
+  return { sh: sh, headers: headers, rows: rows, width: lc, lastRow: lr };
+}
+function tabVersion_(rows) { return hash_(JSON.stringify(rows)).slice(0, 16); }
+
+function apiAdminTables_() {
+  return { tables: EDIT_TABS.map(function (t) { return { tab: t.tab, readOnly: !!t.readOnly, help: t.help, rows: rawTab_(t.tab).rows.length }; }) };
+}
+
+function apiAdminTable_(req) {
+  var t = editTab_(req.tab), raw = rawTab_(t.tab);
+  var rows = raw.rows;
+  if (t.readOnly) rows = rows.slice(-1000).reverse();
+  return { tab: t.tab, key: t.key, readOnly: !!t.readOnly, help: t.help, headers: raw.headers, rows: rows, version: tabVersion_(raw.rows) };
+}
+
+function apiAdminSaveTable_(req, user) {
+  var t = editTab_(req.tab);
+  if (t.readOnly) throw err_('BAD', 'The change log can’t be edited.');
+  var raw = rawTab_(t.tab);
+  if (req.version !== tabVersion_(raw.rows)) throw err_('CONFLICT', 'Someone else changed this table while you were editing. Reload it and make your changes again.');
+  var headers = raw.headers;
+  if (JSON.stringify((req.headers || []).map(str_)) !== JSON.stringify(headers)) throw err_('BAD', 'The columns changed – reload the table.');
+  var W = headers.length;
+  var rows = (req.rows || []).map(function (r) {
+    var out = []; for (var i = 0; i < W; i++) out.push(str_(r && r[i] !== undefined ? r[i] : '').slice(0, 1000));
+    return out;
+  }).filter(function (r) { return r.some(function (v) { return v !== ''; }); });
+  if (rows.length > 5000) throw err_('BAD', 'Too many rows.');
+
+  // key column: required (and unique where it's an ID)
+  var ki = t.key ? headers.map(norm_).indexOf(norm_(t.key)) : -1;
+  if (ki >= 0) {
+    var seen = {};
+    rows.forEach(function (r, n) {
+      var v = r[ki];
+      if (!v) throw err_('BAD', 'Row ' + (n + 1) + ': "' + t.key + '" can’t be blank.');
+      if (t.unique) {
+        var k = v.toLowerCase();
+        if (seen[k]) throw err_('BAD', '"' + v + '" appears twice in the ' + t.key + ' column.');
+        seen[k] = 1;
+      }
+    });
+  }
+  var col = function (h) { return headers.map(norm_).indexOf(norm_(h)); };
+
+  if (t.tab === 'Roster') {
+    var ei = col('Email'), si = col('Status'), ai = col('Admin'), ti = col('Title');
+    rows.forEach(function (r, n) {
+      r[ei] = r[ei].toLowerCase();
+      if (!validEmail_(r[ei])) throw err_('BAD', 'Row ' + (n + 1) + ': "' + r[ei] + '" is not a valid email.');
+      if (r[si] && PERSON_STATUSES.indexOf(r[si]) < 0) throw err_('BAD', 'Row ' + (n + 1) + ': Status must be Active, Pending or Inactive.');
+      if (ti >= 0 && r[ti] && TITLES.indexOf(r[ti]) < 0) throw err_('BAD', 'Row ' + (n + 1) + ': Title must be Student, Freelance or Staff.');
+    });
+    var me = rows.filter(function (r) { return r[ei] === user.email; })[0];
+    if (!me || me[si] !== 'Active' || !yes_(me[ai])) throw err_('BAD', 'This would remove your own admin access. Ask another admin.');
+  }
+  if (t.tab === 'Master Schedule') {
+    var ci = col('Game Code'), di = col('Date'), keep = {};
+    rows.forEach(function (r, n) {
+      if (!/^[A-Za-z0-9_&\-]{2,40}$/.test(r[ci])) throw err_('BAD', 'Row ' + (n + 1) + ': game code "' + r[ci] + '" – use letters, numbers, _ & or - only.');
+      if (!isoDate_(r[di])) throw err_('BAD', 'Row ' + (n + 1) + ' (' + r[ci] + '): enter a date like 1/23/27.');
+      keep[r[ci]] = 1;
+    });
+    var used = {};
+    [[TABS.GPOS, H.GPOS], [TABS.GPOV, H.GPOV], [TABS.GSCHED, H.GSCHED], [TABS.GSTRIKE, H.GSTRIKE], [TABS.AVAIL, H.AVAIL]].forEach(function (x) {
+      readTable_(x[0], x[1]).rows.forEach(function (r) { used[r.game] = 1; });
+    });
+    var orphaned = games_().map(function (g) { return g.code; }).filter(function (c) { return !keep[c] && used[c]; });
+    if (orphaned.length) throw err_('BAD', 'These games have crew sheets or availability, so they can’t be removed or renamed here: ' +
+      orphaned.join(', ') + '. Use Games → Edit details → Delete game.');
+  }
+
+  // write: clear the old block, write the new rows
+  if (raw.lastRow > 1) raw.sh.getRange(2, 1, raw.lastRow - 1, raw.width).clearContent();
+  if (rows.length) raw.sh.getRange(2, 1, rows.length, W).setValues(rows.map(function (r) { return r.map(cell_); }));
+  MEMO = {};
+  var added = t.tab === 'Positions' ? ensureTrainingColumns_() : [];
+  log_(user, 'Edit table', '', t.tab, rows.length + ' rows', raw.rows.length + ' rows', rows.length + ' rows' + (added.length ? ' (+ training columns: ' + added.join(', ') + ')' : ''));
+  MEMO = {};
+  return { rows: rows.length, addedTrainingColumns: added };
+}
+
+/** Adds a Roster training column for each new trainable position that counts as itself. */
+function ensureTrainingColumns_() {
+  var sh = sheet_(TABS.ROSTER), lc = Math.max(sh.getLastColumn(), 1);
+  var have = {}; sh.getRange(1, 1, 1, lc).getDisplayValues()[0].forEach(function (h) { have[norm_(h)] = 1; });
+  var added = [];
+  catalog_().forEach(function (p) {
+    if (!p.trainable || !p.active || norm_(p.countsAs) !== norm_(p.name) || have[norm_(p.name)]) return;
+    if (/^camera\b/i.test(p.name)) return;   // camera training is tracked as Camera – Hard / Handheld / PTZ
+    sh.getRange(1, lc + added.length + 1).setValue(p.name);
+    have[norm_(p.name)] = 1; added.push(p.name);
+  });
+  delete MEMO[TABS.ROSTER]; delete MEMO[TABS.ROSTER + ':all']; delete MEMO._roster;
+  return added;
+}
+
+function apiAdminSettings_() {
+  var pr = PropertiesService.getScriptProperties();
+  return { appName: pr.getProperty('APP_NAME') || '', siteUrl: pr.getProperty('SITE_URL') || '' };
+}
+function apiAdminSaveSettings_(req, user) {
+  var pr = PropertiesService.getScriptProperties();
+  if (req.appName !== undefined) pr.setProperty('APP_NAME', str_(req.appName).slice(0, 80));
+  if (req.siteUrl !== undefined) {
+    var u = str_(req.siteUrl).slice(0, 200);
+    if (u && !/^https:\/\/\S+$/i.test(u)) throw err_('BAD', 'Site URL should start with https://');
+    pr.setProperty('SITE_URL', u);
+  }
+  if (req.signOutEveryone) pr.setProperty('TOKEN_SECRET', Utilities.getUuid() + Utilities.getUuid());
+  log_(user, req.signOutEveryone ? 'Sign everyone out' : 'Edit site settings', '', 'Settings', '', '', req.signOutEveryone ? 'all sign-ins reset' : str_(req.appName) + ' ' + str_(req.siteUrl));
+  return apiAdminSettings_();
 }
 
 /* ============================== ADMIN APIs ============================== */

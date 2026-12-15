@@ -20,11 +20,14 @@ database is never reachable from the browser – only through the Edge Function,
 | Anyone | See the upcoming schedule (no names). Request to join the roster. |
 | Roster member (Active) | Sign in with an emailed 6-digit code. Mark Available / Maybe / Unavailable + a note on each game. See crew sheets (shareable link, printable). See their own assignments, run counts and training. |
 | Editor (Roster `Editor` = Y) | Build and edit crew sheets for today and future games: crews on/off, control rooms, slots, cameras, assignments, schedule, strike plan. Copy from a previous game. See everyone's run counts. |
-| Admin (Roster `Admin` = Y) | Everything an editor can do, plus lock/unlock games, approve or deny join requests, and edit past games. |
+| Admin (Roster `Admin` = Y) | Everything an editor can do, plus: **add, edit and delete games** (Games → + Add game / Edit details), **add, edit and remove people** including access and training dates (People → + Add person / Edit), lock/unlock games, approve or deny join requests, and edit past games. |
 
-**Editing the setup data** (roster, training, positions, camera positions, equipment, master schedule, sports,
-default schedules, locations) is done in **Supabase → Table Editor → schema `crewdb`**. It works like a spreadsheet:
-click a cell, type, and the change is live on the site immediately.
+**On the site, admins can** add/edit/delete games and people (details, Editor/Admin access, training dates), and on
+**People** filter the roster (status, title, role, search) and **✉ Copy emails** of everyone shown – separated by `; `,
+ready to paste into To or BCC. Every change is recorded in the change log.
+
+Less frequent setup lists (positions, camera positions, equipment, sports, default schedules, locations) are edited in
+**Supabase → Table Editor → schema `crewdb`**, which works like a spreadsheet.
 
 ---
 
@@ -102,20 +105,32 @@ then redeploy the function (dashboard: paste the new single file; CLI: deploy ag
 
 ---
 
-## Day-to-day admin in Supabase (Table Editor → schema `crewdb`)
+## Day-to-day admin (on the site)
 
-| Task | Where |
+Admins get a **Settings** tab with everything in one place:
+
+| Task | Where on the site |
 |---|---|
-| Add a person, change phone/title, make someone an editor/admin, deactivate | `roster` – `Status` (Active / Pending / Inactive), `Editor` / `Admin` = Y |
-| Mark training | `roster` – type a date in the position's column (blank or `NOT TRAINED` = not trained) |
-| Add a position | `positions` – add a row. If it's trainable, also **add a column** with the same name to `roster` (Table Editor → Insert → Column, type `text`, default `''`) |
-| Add or change games | `master_schedule` (Game Code must be unique; Date like `1/23/27`, time like `5:00 PM`) |
-| Cameras / equipment / venues | `camera_positions`, `equipment`, `locations` |
-| Default game-day timelines | `default_schedule` |
-| See who changed what | `change_log` |
+| App name, site address, "sign everyone out" | Settings → Site settings |
+| Positions (crew, Counts As, trainable, order, active) | Settings → Positions. A new **trainable** position gets its training column added to the roster automatically |
+| Camera positions per venue, type, pathway | Settings → Camera Positions |
+| Camera models / lenses for the dropdowns | Settings → Equipment |
+| Sports and default venues | Settings → Sports |
+| Default game-day timelines | Settings → Default Schedule |
+| Venues and control rooms | Settings → Locations |
+| Master schedule export columns | Settings → Master Key Columns |
+| Every game, bulk fixes | Settings → Master Schedule (or Games → + Add game / Edit details) |
+| Every person and every roster column | Settings → Roster (or People → + Add person / Edit) |
+| Email a group | People → filter → ✉ Copy emails |
+| Who changed what | Settings → Change Log (read-only, newest first) |
 
-Crew sheets themselves (slots, assignments, cameras, schedule, strike) are edited on the site by editors, as before.
-Keep the column headers exactly as they are – the backend finds columns by header text.
+Each table is a grid: edit cells, **+ Add row**, ↑ ↓ to reorder, ✕ to delete, filter box to find rows, then **Save changes**.
+Saves are checked: blank or duplicate IDs, bad emails, removing your own admin access, and removing a game that already
+has a crew sheet are all refused with a message. If two admins edit the same table at once, the second save is refused
+and asks for a reload, so nothing gets overwritten.
+
+Crew sheets themselves (slots, assignments, cameras, schedule, strike) are edited on each game by editors, as before.
+Supabase's Table Editor (schema `crewdb`) still works as a back door; keep the column headers exactly as they are.
 
 ## Branding
 

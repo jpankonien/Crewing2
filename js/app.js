@@ -673,12 +673,41 @@
             function () { modal('Link to this crew sheet', el('input', { value: url, style: 'width:100%', readonly: true })); });
         } }),
         el('button', { text: 'Print / PDF', onclick: function () { try { window.print(); } catch (e) { toast('Printing is blocked here – open the site in its own tab to print.', true); } } }),
+        u.admin ? el('button', { text: '✉ Copy crew emails', onclick: function () { copyCrewEmails(d); } }) : null,
         u.editor ? el('a', { class: 'btn primary', href: '#/edit/' + encodeURIComponent(g.code), text: 'Edit crew' }) : null,
         g.locked ? chip('Locked', 'lock') : null);
       var empty = !d.positions.length ? el('div', { class: 'notice', text: 'No crew assigned yet for this game.' }) : null;
       mount([actions, d.scheduleIsDefault ? el('div', { class: 'notice warn no-print', text: 'Schedule shown is the sport default – it hasn’t been set for this game yet.' }) : null,
         el('div', { class: 'sheet' }, head, empty, sections, schedTable, camTable, povTable, strike)]);
       document.title = g.code + ' – crew sheet';
+    });
+  }
+
+  /** Admin: copy the emails of the people assigned on this crew sheet (everyone, or one crew). */
+  function copyCrewEmails(d) {
+    var g = d.game;
+    function emails(crew) {
+      var seen = {}, out = [];
+      d.positions.forEach(function (p) {
+        if (crew && p.crew !== crew) return;
+        var e = String(p.email || '').trim().toLowerCase();
+        if (e && e.indexOf('@') > 0 && !seen[e]) { seen[e] = 1; out.push(e); }
+      });
+      return out;
+    }
+    var all = emails(null);
+    if (!all.length) { toast('Nobody is assigned on this crew sheet yet.', true); return; }
+    var crews = CREWS.filter(function (c) { return g.crews[c] && emails(c).length; });
+    if (crews.length < 2) { copyText(all.join('; '), all.length + ' crew email' + (all.length === 1 ? '' : 's')); return; }
+    var choices = [{ label: 'Everyone (' + all.length + ')', value: 'ALL', primary: true }].concat(crews.map(function (c) {
+      return { label: c + ' (' + emails(c).length + ')', value: c };
+    })).concat([{ label: 'Cancel', value: null }]);
+    modal('Copy crew emails – ' + g.code,
+      el('p', { class: 'small muted', text: 'Copies the addresses separated by “; ” – paste into the To or Bcc field. Open slots are skipped.' }),
+      choices).then(function (v) {
+      if (!v) return;
+      var list = v === 'ALL' ? all : emails(v);
+      copyText(list.join('; '), list.length + ' ' + (v === 'ALL' ? 'crew' : v) + ' email' + (list.length === 1 ? '' : 's'));
     });
   }
 

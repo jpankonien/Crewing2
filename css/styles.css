@@ -250,3 +250,5 @@ button.icon { padding: .1rem .4rem; font-size: .85rem; line-height: 1.2; }
 .settings-pane { min-width: 0; }
 .admin-bar { flex-wrap: wrap; }
 @media (max-width: 760px) { .settings { grid-template-columns: minmax(0, 1fr); } .settings-nav { position: static; display: flex; flex-wrap: wrap; gap: .25rem; } .settings-nav > div { display: none; } .settings-nav button { border: 1px solid #d5dbe5; padding: .3rem .55rem; font-size: .9rem; } .settings-pane .card { padding: .8rem; } }
+
+.modal .row { flex-wrap: wrap; }

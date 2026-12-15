@@ -18,8 +18,8 @@ window.CREW_BRAND = {
     header: '#154734',           // top bar, crew headers in the editor
     headerHover: '#FFB81C',      // top-bar hover / active link
     headerText: '#ffffff',
-    accent: '#FFB81C',           // buttons, links, "you" chips
-    accentText: '#154734',
+    accent: '#154734',           // buttons, links, "you" chips
+    accentText: '#FFB81C',
     background: '#c8c9c7',       // page background
     liveDot: '#ff4d4d',          // the dot before the site name (hidden when a logo is set)
     sheetBar: '#000000',         // section bars on the crew sheet (screen and print)

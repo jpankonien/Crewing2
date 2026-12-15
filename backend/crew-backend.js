@@ -527,7 +527,19 @@ function auth_(req, level) {
   if (!p || p.status !== 'Active') throw err_('AUTH', 'Your account is not active.');
   if (level === 'editor' && !p.editor) throw err_('FORBIDDEN', 'Editors only.');
   if (level === 'admin' && !p.admin) throw err_('FORBIDDEN', 'Admins only.');
+  touchSeen_(email);
   return p;
+}
+
+/** Activity times (ms since 1970) kept in app_props as seen:<email> and login:<email>. Admins see them on People. */
+var SEEN_EVERY_MS = 15 * 60 * 1000;   // "last active" is updated at most every 15 minutes per person
+function touchSeen_(email) {
+  var pr = PropertiesService.getScriptProperties(), now = Date.now();
+  if (now - Number(pr.getProperty('seen:' + email) || 0) > SEEN_EVERY_MS) pr.setProperty('seen:' + email, String(now));
+}
+function activity_(email) {
+  var pr = PropertiesService.getScriptProperties();
+  return { lastSeen: Number(pr.getProperty('seen:' + email) || 0) || null, lastLogin: Number(pr.getProperty('login:' + email) || 0) || null };
 }
 
 function newCode_() {
@@ -587,6 +599,8 @@ function apiVerifyCode_(req) {
   checkCode_('otp:', email, req.code);
   var p = person_(email);
   if (!p || p.status !== 'Active') throw err_('AUTH', 'Your account is not active.');
+  var pr = PropertiesService.getScriptProperties(), now = String(Date.now());
+  pr.setProperty('login:' + email, now); pr.setProperty('seen:' + email, now);
   return { token: makeToken_(email), user: userOut_(p) };
 }
 
@@ -890,9 +904,11 @@ function apiPeople_(req, user) {
     people: roster_().list.map(function (p) {
       var r = runs[p.email] || {}, done = 0, sched = 0;
       Object.keys(r).forEach(function (k) { if (k.indexOf('Camera – ') === 0) return; done += r[k].done; sched += r[k].sched; });
-      return { email: p.email, name: p.name, title: p.title, status: p.status, editor: p.editor, admin: p.admin,
+      var o = { email: p.email, name: p.name, title: p.title, status: p.status, editor: p.editor, admin: p.admin,
         phone: p.phone, joined: p.joined, hide: p.hide, notes: user.admin ? p.notes : '',
         training: p.training, runs: r, done: done, sched: sched };
+      if (user.admin) { var a = activity_(p.email); o.lastSeen = a.lastSeen; o.lastLogin = a.lastLogin; }
+      return o;
     }).sort(function (a, b) { return a.name.localeCompare(b.name); })
   };
 }
